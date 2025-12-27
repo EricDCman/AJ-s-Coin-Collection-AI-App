@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { CoinTable } from './components/CoinTable';
 import { AddCoinPage } from './components/ImportPanel';
@@ -6,114 +7,95 @@ import { StatsCard } from './components/StatsCard';
 import { AiAssistant } from './components/AiAssistant';
 import { EditCoinModal } from './components/EditCoinModal';
 import { CoinDetailModal } from './components/CoinDetailModal';
-import { AppView, Coin } from './types';
-import { Coins, TrendingUp, DollarSign, Wallet, PiggyBank, Sparkles } from 'lucide-react';
+import { DeleteConfirmationModal } from './components/DeleteConfirmationModal';
+import { EstimateConfirmationModal } from './components/EstimateConfirmationModal';
+import { InventoryPage } from './components/InventoryPage';
+import { SetAssignmentModal } from './components/SetAssignmentModal';
+import { WishlistPage } from './components/WishlistPage';
+import { SettingsModal } from './components/SettingsModal';
+import { AppView, Coin, WishlistItem } from './types';
+import { Coins, TrendingUp, DollarSign, Wallet, Sparkles, Loader2, CheckCircle, AlertTriangle, Activity } from 'lucide-react';
 import { estimateCoinValue } from './services/geminiService';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
-
-// Dummy initial data to show UI before import
-const INITIAL_COINS: Coin[] = [
-  {
-    id: 'demo-1',
-    year: '1922',
-    country: 'United States',
-    denomination: 'Peace Dollar',
-    mintMark: 'D',
-    condition: 'EF-40',
-    quantity: 1,
-    dateAdded: new Date().toISOString(),
-    purchaseCost: 25.00,
-    datePurchased: '2020-05-12',
-    currency: 'USD'
-  }
-];
-
-const STORAGE_KEY = 'numisma-coins-data';
+import { db } from './utils/db';
 
 const App: React.FC = () => {
   const [currentView, setCurrentView] = useState<AppView>(AppView.DASHBOARD);
-  
-  // Initialize state from LocalStorage if available
-  const [coins, setCoins] = useState<Coin[]>(() => {
-    try {
-      const savedData = localStorage.getItem(STORAGE_KEY);
-      return savedData ? JSON.parse(savedData) : INITIAL_COINS;
-    } catch (error) {
-      console.error("Failed to load coins from storage:", error);
-      return INITIAL_COINS;
-    }
-  });
-
+  const [coins, setCoins] = useState<Coin[]>([]);
+  const [wishlist, setWishlist] = useState<WishlistItem[]>([]);
+  const [isDbLoading, setIsDbLoading] = useState(true);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
   const [isEstimating, setIsEstimating] = useState<Record<string, boolean>>({});
+  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState({ current: 0, total: 0 });
   const [editingCoin, setEditingCoin] = useState<Coin | null>(null);
   const [viewingCoin, setViewingCoin] = useState<Coin | null>(null);
+  const [itemsToDelete, setItemsToDelete] = useState<string[]>([]);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isEstimateModalOpen, setIsEstimateModalOpen] = useState(false);
+  const [isSetModalOpen, setIsSetModalOpen] = useState(false);
+  const [selectedForSetIds, setSelectedForSetIds] = useState<string[]>([]);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  // Save to LocalStorage whenever coins change
+  const coinsRef = useRef(coins);
+  useEffect(() => { coinsRef.current = coins; }, [coins]);
+
+  // Persistent storage and recovery
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(coins));
+    const loadData = async () => {
+      try {
+        setIsDbLoading(true);
+        const [loadedCoins, loadedWishlist] = await Promise.all([
+          db.getAllCoins(),
+          db.getAllWishlist()
+        ]);
+        setCoins(loadedCoins);
+        setWishlist(loadedWishlist);
+      } catch (error) {
+        console.error("Database load error:", error);
+      } finally {
+        setIsDbLoading(false);
+      }
+    };
+    loadData();
+  }, []);
+
+  const handleSaveToComputer = useCallback(() => {
+    const dataStr = JSON.stringify(coins, null, 2);
+    const now = new Date();
+    const filename = `Numisma_Backup_${now.toISOString().split('T')[0]}.json`;
+    const blob = new Blob([dataStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setHasUnsavedChanges(false);
+    setSaveSuccess(true);
+    setTimeout(() => setSaveSuccess(false), 4000);
   }, [coins]);
 
-  // Calculations for dashboard
-  const totalCoins = coins.length;
-  const totalValueMin = coins.reduce((acc, coin) => acc + (coin.estimatedValueMin || 0), 0);
-  const totalValueMax = coins.reduce((acc, coin) => acc + (coin.estimatedValueMax || 0), 0);
-  const totalCost = coins.reduce((acc, coin) => acc + (coin.purchaseCost || 0), 0);
-  const pendingValuations = coins.filter(c => !c.estimatedValueMax).length;
-  
-  // Profit calculation
-  const totalProfit = totalValueMax - totalCost;
-  const profitPercentage = totalCost > 0 ? ((totalProfit / totalCost) * 100).toFixed(1) : '0';
+  const totalValueMax = useMemo(() => 
+    coins.reduce((acc, coin) => acc + (coin.estimatedValueMax || 0), 0), 
+    [coins]
+  );
 
-  // Get unique countries for autocomplete
-  const uniqueCountries = Array.from(new Set(coins.map(c => c.country))).sort();
+  const pendingValuations = useMemo(() => 
+    coins.filter(c => c.estimatedValueMax === undefined).length,
+    [coins]
+  );
 
-  // Chart data: Value distribution by Country (Top 5)
-  const countryData = Object.entries(coins.reduce((acc, coin) => {
-    const val = coin.estimatedValueMax || 0;
-    acc[coin.country] = (acc[coin.country] || 0) + val;
-    return acc;
-  }, {} as Record<string, number>))
-  .map(([name, value]) => ({ name, value: Number(value) }))
-  .sort((a, b) => b.value - a.value)
-  .slice(0, 5);
-
-  const handleImport = (newCoins: Coin[]) => {
-    setCoins(prev => [...prev, ...newCoins]);
-  };
-
-  const handleDelete = (id: string) => {
-      setCoins(prev => prev.filter(c => c.id !== id));
-  };
-
-  const handleBulkDelete = (ids: string[]) => {
-    if (ids.length === 0) return;
-    
-    // Simplified confirmation text to be robust
-    if (window.confirm(`Delete ${ids.length} selected coins?`)) {
-      setCoins(prev => prev.filter(c => !ids.includes(c.id)));
-    }
-  };
-
-  const handleClearCollection = () => {
-    if (window.confirm("Are you sure you want to delete your ENTIRE collection? This action cannot be undone.")) {
-      setCoins([]);
-    }
-  };
-
-  const handleEditCoin = (coin: Coin) => {
-    setEditingCoin(coin);
-  };
-
-  const handleViewDetails = (coin: Coin) => {
-    setViewingCoin(coin);
-  };
-
-  const handleUpdateCoin = (updatedCoin: Coin) => {
-    setCoins(prev => prev.map(c => c.id === updatedCoin.id ? updatedCoin : c));
-    setEditingCoin(null);
-    // If we are currently viewing this coin, update it too
-    if (viewingCoin && viewingCoin.id === updatedCoin.id) {
-        setViewingCoin(updatedCoin);
+  const handleImport = async (newCoins: Coin[]) => {
+    try {
+        await db.bulkPutCoins(newCoins);
+        const updatedCoins = [...coins, ...newCoins];
+        setCoins(updatedCoins);
+        setHasUnsavedChanges(true);
+    } catch (err) {
+        console.error("Import failed:", err);
     }
   };
 
@@ -121,219 +103,130 @@ const App: React.FC = () => {
     setIsEstimating(prev => ({ ...prev, [coin.id]: true }));
     try {
       const result = await estimateCoinValue(coin);
-      
-      setCoins(prevCoins => prevCoins.map(c => {
-        if (c.id === coin.id) {
-          return {
-            ...c,
-            estimatedValueMin: result.min,
-            estimatedValueMax: result.max,
-            faceValueUSD: result.faceValue,
-            valuationNotes: result.notes,
-            sources: result.sources,
-            valuationDate: new Date().toISOString()
-          };
-        }
-        return c;
-      }));
+      const updatedCoin: Coin = {
+        ...coin,
+        estimatedValueMin: result.min,
+        estimatedValueMax: result.max,
+        faceValueUSD: result.faceValue,
+        valuationNotes: result.notes,
+        valuationDate: new Date().toISOString(),
+        sources: result.sources
+      };
+      await db.putCoin(updatedCoin);
+      setCoins(prev => prev.map(c => c.id === coin.id ? updatedCoin : c));
+      setHasUnsavedChanges(true);
     } catch (error) {
-      console.error("Valuation failed", error);
+      console.error("Valuation failed:", error);
     } finally {
       setIsEstimating(prev => ({ ...prev, [coin.id]: false }));
     }
   };
 
-  const handleEstimateAll = async () => {
-    const pendingCoins = coins.filter(c => !c.estimatedValueMax);
-    if (pendingCoins.length === 0) return;
-
-    if (pendingCoins.length > 5 && !window.confirm(`This will estimate values for ${pendingCoins.length} coins. This may take a moment. Continue?`)) {
-      return;
-    }
-
-    // Process sequentially to avoid rate limits
-    for (const coin of pendingCoins) {
-        // We await each estimation to ensure sequential processing
-        await handleEstimateValue(coin);
-        // Small delay between requests to be gentle on the API
-        await new Promise(resolve => setTimeout(resolve, 500));
-    }
-  };
-
-  const renderContent = () => {
-    switch (currentView) {
-      case AppView.DASHBOARD:
-        return (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-2xl font-bold text-slate-900">Dashboard</h1>
-                    <p className="text-slate-500">Welcome back to your numismatic portfolio.</p>
-                </div>
-                <div className="text-right">
-                    <p className="text-sm font-medium text-slate-500">Total Est. Value</p>
-                    <p className="text-3xl font-bold text-emerald-600">
-                        ${totalValueMax.toLocaleString()}
-                    </p>
-                </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              <StatsCard 
-                title="Total Coins" 
-                value={totalCoins} 
-                icon={Coins} 
-                trend="+12%" 
-                trendUp={true} 
-              />
-              <StatsCard 
-                title="Total Investment" 
-                value={`$${totalCost.toLocaleString()}`} 
-                icon={Wallet} 
-              />
-              <StatsCard 
-                title="Unrealized Profit" 
-                value={`$${totalProfit.toLocaleString()}`} 
-                icon={PiggyBank}
-                trend={`${profitPercentage}% Return`}
-                trendUp={totalProfit >= 0}
-              />
-              <StatsCard 
-                title="Pending Valuations" 
-                value={pendingValuations} 
-                icon={TrendingUp}
-                trend={pendingValuations > 0 ? "Action Needed" : "All Set"}
-                trendUp={pendingValuations === 0}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Main Content Area - Left Column */}
-                <div className="lg:col-span-2 space-y-6">
-                    {/* Collection Intelligence AI */}
-                    <AiAssistant coins={coins} />
-
-                    {/* Chart Section */}
-                    <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                        <h3 className="text-lg font-bold text-slate-800 mb-6">Portfolio Value by Country</h3>
-                        <div className="h-64 w-full min-w-0">
-                            {countryData.length > 0 ? (
-                                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                                    <BarChart data={countryData}>
-                                        <XAxis dataKey="name" stroke="#64748b" fontSize={12} tickLine={false} axisLine={false} />
-                                        <YAxis stroke="#64748b" fontSize={12} tickLine={false} axisLine={false} tickFormatter={(value) => `$${value}`} />
-                                        <Tooltip 
-                                            cursor={{fill: '#f1f5f9'}}
-                                            contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                                        />
-                                        <Bar dataKey="value" radius={[4, 4, 0, 0]}>
-                                            {countryData.map((entry, index) => (
-                                                <Cell key={`cell-${index}`} fill={['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899'][index % 5]} />
-                                            ))}
-                                        </Bar>
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            ) : (
-                                <div className="h-full flex items-center justify-center text-slate-400">
-                                    No valuation data available yet.
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-
-                {/* Right Column */}
-                <div className="lg:col-span-1">
-                    {/* Recent Activity / Valuation Queue */}
-                    <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm h-full">
-                        <div className="flex items-center justify-between mb-4">
-                            <h3 className="text-lg font-bold text-slate-800">Pending Valuations</h3>
-                            {pendingValuations > 0 && (
-                                <button 
-                                    onClick={handleEstimateAll}
-                                    disabled={Object.values(isEstimating).some(v => v)}
-                                    className="text-xs bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 transition-colors flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                    <Sparkles className="w-3 h-3" />
-                                    Estimate All
-                                </button>
-                            )}
-                        </div>
-                        <div className="space-y-3">
-                            {coins.filter(c => !c.estimatedValueMax).slice(0, 8).map(coin => (
-                                <div key={coin.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-lg">
-                                    <div>
-                                        <p className="font-medium text-slate-900 text-sm">{coin.year} {coin.denomination}</p>
-                                        <p className="text-xs text-slate-500">{coin.country}</p>
-                                    </div>
-                                    <button 
-                                        onClick={() => handleEstimateValue(coin)}
-                                        disabled={isEstimating[coin.id]}
-                                        className="text-xs bg-white border border-blue-200 text-blue-600 px-3 py-1 rounded hover:bg-blue-50 transition-colors"
-                                    >
-                                        {isEstimating[coin.id] ? 'Thinking...' : 'Estimate'}
-                                    </button>
-                                </div>
-                            ))}
-                            {coins.filter(c => !c.estimatedValueMax).length === 0 && (
-                                <div className="text-center py-8 text-slate-400 text-sm">
-                                    All coins evaluated!
-                                </div>
-                            )}
-                            {coins.filter(c => !c.estimatedValueMax).length > 8 && (
-                                <div className="text-center pt-2 text-xs text-slate-500">
-                                    + {coins.filter(c => !c.estimatedValueMax).length - 8} more
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            </div>
-          </div>
-        );
-      case AppView.COLLECTION:
-        return (
-          <CoinTable 
-            coins={coins} 
-            onEstimateValue={handleEstimateValue} 
-            onDeleteCoin={handleDelete}
-            onEditCoin={handleEditCoin}
-            onBulkDelete={handleBulkDelete}
-            onClearCollection={handleClearCollection}
-            onEstimateAll={handleEstimateAll}
-            onViewDetails={handleViewDetails}
-            isEstimating={isEstimating}
-          />
-        );
-      case AppView.ADD_COINS:
-        return <AddCoinPage onImport={handleImport} existingCountries={uniqueCountries} />;
-      default:
-        return null;
+  const handleBulkEstimate = async () => {
+    setIsEstimateModalOpen(false);
+    const targetCoins = coinsRef.current.filter(c => c.estimatedValueMax === undefined);
+    if (targetCoins.length === 0) return;
+    setIsBulkProcessing(true);
+    setBulkProgress({ current: 0, total: targetCoins.length });
+    try {
+        for (let i = 0; i < targetCoins.length; i++) {
+            const coin = targetCoins[i];
+            setBulkProgress(prev => ({ ...prev, current: i + 1 }));
+            await handleEstimateValue(coin);
+            if (i < targetCoins.length - 1) await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+    } catch (err) {
+        console.error("Bulk process error:", err);
+    } finally {
+        setIsBulkProcessing(false);
+        setBulkProgress({ current: 0, total: 0 });
     }
   };
+
+  if (isDbLoading) return (
+    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center text-slate-500">
+      <Loader2 className="w-10 h-10 animate-spin text-blue-600 mb-4" />
+      <p className="font-bold tracking-tight italic">Initializing NumismaAI...</p>
+    </div>
+  );
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
-      <Sidebar currentView={currentView} onChangeView={setCurrentView} />
-      <main className="ml-64 flex-1 p-8">
-        {renderContent()}
-      </main>
-      
-      {editingCoin && (
-        <EditCoinModal 
-            coin={editingCoin} 
-            onClose={() => setEditingCoin(null)} 
-            onSave={handleUpdateCoin} 
-        />
-      )}
+    <div className="flex bg-slate-50 min-h-screen font-sans text-slate-900">
+      <Sidebar 
+        currentView={currentView} 
+        onChangeView={setCurrentView} 
+        coins={coins} 
+        onOpenSettings={() => setIsSettingsOpen(true)} 
+        hasUnsavedChanges={hasUnsavedChanges} 
+        onSaveToComputer={handleSaveToComputer} 
+      />
+      <main className="flex-1 ml-64 p-10 overflow-y-auto h-screen">
+        <div className="max-w-6xl mx-auto space-y-10">
+          
+          {isBulkProcessing && (
+              <div className="bg-indigo-600 p-5 rounded-3xl flex items-center justify-between text-white animate-in slide-in-from-top-4 shadow-2xl">
+                  <div className="flex items-center gap-4">
+                      <Activity className="w-6 h-6 animate-pulse" />
+                      <p className="text-xs opacity-90 font-medium">Bulk Valuing {bulkProgress.current} / {bulkProgress.total}...</p>
+                  </div>
+                  <div className="w-48 h-2 bg-white/20 rounded-full overflow-hidden mr-4">
+                      <div className="h-full bg-white transition-all duration-500" style={{ width: `${(bulkProgress.current / bulkProgress.total) * 100}%` }} />
+                  </div>
+              </div>
+          )}
 
-      {viewingCoin && (
-        <CoinDetailModal
-          coin={viewingCoin}
-          onClose={() => setViewingCoin(null)}
-          onUpdate={handleUpdateCoin}
-        />
-      )}
+          <div className="flex justify-between items-end">
+             <div>
+                <h1 className="text-4xl font-black tracking-tighter text-slate-900 uppercase italic">
+                    {currentView === AppView.DASHBOARD && 'Dashboard'}
+                    {currentView === AppView.COLLECTION && 'My Coins'}
+                    {currentView === AppView.ADD_COINS && 'Add Items'}
+                    {currentView === AppView.INVENTORY && 'Inventory'}
+                    {currentView === AppView.WISHLIST && 'Wishlist'}
+                </h1>
+                <p className="text-slate-400 font-bold uppercase text-[10px] tracking-[0.3em] mt-1 ml-1">Coin Collection AI Manager</p>
+             </div>
+             <div className="text-right pb-1">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Portfolio Value</p>
+                <p className="text-4xl font-black text-emerald-600 tracking-tighter">${totalValueMax.toLocaleString()}</p>
+             </div>
+          </div>
+
+          {currentView === AppView.DASHBOARD && (
+            <div className="space-y-8 animate-in fade-in">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+                <StatsCard title="Total Coins" value={coins.length} icon={Coins} />
+                <StatsCard title="Market Value" value={`$${totalValueMax.toLocaleString()}`} icon={DollarSign} />
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                 <div className="lg:col-span-2 bg-white p-10 rounded-[2.5rem] border border-slate-200 shadow-sm flex items-center justify-center text-slate-400 italic">
+                    Analytics Dashboard
+                 </div>
+                 <AiAssistant coins={coins} />
+              </div>
+            </div>
+          )}
+
+          {currentView === AppView.COLLECTION && (
+            <div className="animate-in fade-in h-[calc(100vh-16rem)]">
+              <CoinTable coins={coins} onEstimateValue={handleEstimateValue} onDeleteCoin={(id) => { setItemsToDelete([id]); setIsDeleteModalOpen(true); }} onEditCoin={setEditingCoin} onBulkDelete={(ids) => { setItemsToDelete(ids); setIsDeleteModalOpen(true); }} onClearCollection={() => { setItemsToDelete(coins.map(c => c.id)); setIsDeleteModalOpen(true); }} onEstimateAll={() => setIsEstimateModalOpen(true)} onViewDetails={setViewingCoin} onAddToSet={(ids) => { setSelectedForSetIds(ids); setIsSetModalOpen(true); }} isEstimating={isEstimating} />
+            </div>
+          )}
+
+          {currentView === AppView.ADD_COINS && (
+            <AddCoinPage onImport={handleImport} onRestore={async (c) => { await db.clearCoins(); await db.bulkPutCoins(c); setCoins(c); }} existingCountries={[]} existingCoins={coins} onGoToDashboard={() => setCurrentView(AppView.DASHBOARD)} />
+          )}
+
+          {currentView === AppView.INVENTORY && <InventoryPage coins={coins} onBatchUpdate={async (updates) => { await db.bulkPutCoins(updates); }} />}
+          {currentView === AppView.WISHLIST && <WishlistPage coins={coins} wishlist={wishlist} onUpdateWishlist={async (items) => { await db.bulkPutWishlist(items); setWishlist(items); }} />}
+        </div>
+      </main>
+
+      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
+      <DeleteConfirmationModal isOpen={isDeleteModalOpen} count={itemsToDelete.length} onClose={() => setIsDeleteModalOpen(false)} onConfirm={async () => { await Promise.all(itemsToDelete.map(id => db.deleteCoin(id))); setCoins(coins.filter(c => !itemsToDelete.includes(c.id))); setIsDeleteModalOpen(false); }} />
+      {editingCoin && <EditCoinModal coin={editingCoin} onClose={() => setEditingCoin(null)} onSave={async (u) => { await db.putCoin(u); setCoins(coins.map(c => c.id === u.id ? u : c)); setEditingCoin(null); }} />}
+      {viewingCoin && <CoinDetailModal coin={viewingCoin} onClose={() => setViewingCoin(null)} onUpdate={async (u) => { await db.putCoin(u); setCoins(coins.map(c => c.id === u.id ? u : c)); setViewingCoin(u); }} />}
+      <EstimateConfirmationModal isOpen={isEstimateModalOpen} count={pendingValuations} onClose={() => setIsEstimateModalOpen(false)} onConfirm={handleBulkEstimate} />
     </div>
   );
 };

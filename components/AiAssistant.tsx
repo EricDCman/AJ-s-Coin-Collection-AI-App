@@ -65,11 +65,13 @@ export const AiAssistant: React.FC<AiAssistantProps> = ({ coins }) => {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Ex: How much are my American Eagle silver dollars worth?"
             className="w-full bg-slate-950/50 border border-slate-700 rounded-lg pl-4 pr-12 py-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none text-white placeholder-slate-500"
+            aria-label="Ask a question about your collection"
           />
           <button
             type="submit"
             disabled={isLoading || !query.trim()}
             className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 bg-blue-600 text-white rounded-md hover:bg-blue-500 disabled:opacity-50 transition-colors"
+            aria-label="Send question"
           >
             {isLoading ? (
               <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />

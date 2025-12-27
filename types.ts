@@ -1,3 +1,4 @@
+
 export interface Coin {
   id: string;
   year: string;
@@ -7,30 +8,59 @@ export interface Coin {
   condition: string;
   quantity: number;
   description?: string;
-  
-  // Metal/Series Data
-  metalContent?: string; // e.g. "Silver", "Gold", "Clad"
-  purity?: string;      // e.g. ".999", "90%"
-  series?: string;      // e.g. "American Eagle", "Morgan Dollar"
-
+  metalContent?: string; 
+  purity?: string;      
+  series?: string;      
+  theme?: string;       
+  setName?: string;       
+  design?: string;        
+  skuId?: string;         
+  purchasedFrom?: string; 
+  certification?: {
+    service: string;      
+    serialNumber: string; 
+    grade: string;        
+  };
+  numistaId?: number;
+  mintage?: number;
+  weight?: number;    
+  diameter?: number;  
+  thickness?: number; 
   dateAdded: string;
-  
-  // Acquisition Data
   datePurchased?: string;
   purchaseCost?: number;
-
-  // Valuation data
   estimatedValueMin?: number;
   estimatedValueMax?: number;
-  faceValueUSD?: number; // Exchange rate value
+  faceValueUSD?: number; 
   currency: string;
   valuationDate?: string;
   valuationNotes?: string;
   sources?: Source[];
+  potentialVariety?: {
+    name: string;        
+    description: string; 
+    estimatedValue: string; 
+  };
+  analysis?: string; 
+  imageUrlUrl?: string; 
+  imageUrlObverse?: string; 
+  imageUrlReverse?: string; 
+  lastInventoried?: string; 
+  inventoryStatus?: 'ACCOUNTED' | 'MISSING' | 'UNCHECKED';
+  inventoryNotes?: string;
+}
 
-  // Deep Analysis & Media
-  analysis?: string; // AI generated report on history/symbolism
-  imageUrl?: string; // URL to an image of the coin
+export interface WishlistItem {
+  id: string;
+  year?: string;
+  country: string;
+  denomination: string;
+  series?: string;
+  design?: string;
+  targetCondition?: string; 
+  maxPrice?: number; 
+  notes?: string;
+  priority: 'High' | 'Medium' | 'Low';
 }
 
 export interface Source {
@@ -41,10 +71,12 @@ export interface Source {
 export enum AppView {
   DASHBOARD = 'DASHBOARD',
   COLLECTION = 'COLLECTION',
-  ADD_COINS = 'ADD_COINS'
+  ADD_COINS = 'ADD_COINS',
+  INVENTORY = 'INVENTORY',
+  WISHLIST = 'WISHLIST'
 }
 
 export interface SortConfig {
-  key: keyof Coin;
+  key: keyof Coin | 'grade';
   direction: 'asc' | 'desc';
 }
